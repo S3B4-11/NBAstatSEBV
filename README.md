@@ -11,11 +11,19 @@ Predicciones de NBA para **equipos y jugadores**, con Python, SQLite y una inter
 - Evaluación cronológica, comparación con una referencia y tabla descargable de lo estimado frente a lo ocurrido.
 - Actualización privada opcional en Streamlit Cloud, cuota limitada, caché compartida y claves fuera de Git.
 
-**Estado de esta entrega:** integración validada con respuestas controladas y pruebas sintéticas de código. Todavía no hay prueba autenticada de tu cuenta ni porcentaje de acierto deportivo verificado. La aplicación arranca vacía hasta descargar partidos reales y no muestra estadísticas ficticias.
+**Estado de esta entrega:** integración validada con respuestas controladas y pruebas sintéticas de código. Una comprobación del propietario confirmó acceso Free a partidos y recursos de estadísticas de 2024, pero rechazó la temporada 2026 y sugirió 2022–2024. No hay porcentaje de acierto deportivo verificado. El acceso a históricos no completa la predicción de partidos actuales.
 
 ## API gratuita que necesitas
 
 Se utiliza **API-NBA de API-SPORTS**, no SoccersAPI, football-data.org ni API-Basketball. La documentación del proveedor anuncia 100 consultas diarias y 10 por minuto en el plan gratuito, con estadísticas de equipos y jugadores. No contrates un plan de pago para empezar.
+
+**Restricción comprobada:** en la cuenta Free probada, 2026 no está habilitado. Los 1.406 partidos devueltos y las comprobaciones positivas de estadísticas pertenecen a 2024. Que los recursos de un partido respondan no garantiza todos los campos de todos los partidos. `ACTUALIZAR_DATOS.bat` permite descargar el histórico accesible y entrenar/evaluar cuando reúne suficiente muestra; no habilita las próximas jornadas de una temporada excluida.
+
+### Comprobar una alternativa gratuita para partidos actuales
+
+`COMPROBAR_NBA_GRATIS.bat` ejecuta `scripts/comprobar_nba_gratis.py` desde tu Windows. Realiza hasta tres consultas públicas a NBA.com: calendario actual y registros recientes de jugadores y equipos. No lee claves, no usa la cuota de API-SPORTS, no modifica SQLite y no entrena modelos. Si necesitas añadirlo a una instalación anterior, copia ambos archivos nuevos desde el ZIP a las mismas rutas de tu carpeta actual.
+
+El diagnóstico solo declara `ready_for_integration_test: true` si recibe un calendario de la temporada solicitada y filas recientes con las estadísticas necesarias. Un 200 vacío, datos antiguos o campos ausentes no bastan. Un rechazo o un timeout se informa sin reintentos ni cambios de red. Comparte la salida para comprobar la viabilidad desde tu conexión. El acceso puede variar según el equipo o el servidor; no se promete funcionamiento en Streamlit Cloud. Esta alternativa todavía no está integrada como fuente de entrenamiento.
 
 1. Regístrate en <https://dashboard.api-football.com/> y selecciona **NBA**.
 2. En **Account → My Access**, copia tu clave privada.

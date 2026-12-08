@@ -20,13 +20,15 @@ Referencias primarias:
 3. <https://api-sports.io/documentation/nba/v2>
 4. <https://www.api-football.com/news/post/2026-2027-nba-season-guide-to-using-data-with-api-sports>
 
-Esta revisión documental y las pruebas con respuestas controladas **no equivalen** a una consulta autenticada con la clave del propietario. `COMPROBAR_API.bat` comprueba recursos y campos concretos de la cuenta. No compres más cobertura sin comprobarla.
+La comprobación autenticada ejecutada por el propietario devolvió suscripción activa con límite 100/día, rechazo explícito de `/games` para 2026 y sugerencia 2022–2024. Para 2024 devolvió 1.406 partidos y respuestas no vacías de estadísticas de equipos y jugadores en un partido probado. Esto no valida todos los campos de toda la temporada ni acceso a datos actuales. La documentación comercial no sustituye esa comprobación. `COMPROBAR_API.bat` permite repetirla sin exponer la clave. No compres más cobertura sin comprobarla.
 
 ## Alternativas revisadas, no contratadas
 
 BALLDONTLIE Free permite equipos, jugadores y partidos, pero no Game Player Stats ni Player Injuries. ALL-STAR publica USD9,99/mes para esos recursos. Se descarta como fuente principal gratuita para el alcance completo. No hay cliente de pago ni altas de suscripciones en el programa. <https://docs.balldontlie.io/>
 
 `nba_api` es un cliente sin clave de NBA.com, distinto de API-NBA. Sus autores advierten que los servidores de NBA.com rechazan o no responden a muchas IP de nube. No se usa como dependencia del despliegue ni se prometen descargas desde Streamlit; tampoco se sugieren proxies para eludir controles. <https://github.com/swar/nba_api>
+
+Se añadió un diagnóstico local independiente (`COMPROBAR_NBA_GRATIS.bat`) con solicitudes HTTP directas a los recursos públicos de NBA.com descritos por ese cliente: calendario `scheduleLeagueV2_1.json` y `leaguegamelog` con `PlayerOrTeam=P/T`. Comprueba temporada y campos/fechas recientes; no lee claves ni importa datos. La consulta al calendario desde el entorno de desarrollo devolvió HTTP 403, por lo que sigue pendiente una prueba en el equipo del propietario. Un resultado positivo permitiría evaluar una integración, no certifica estabilidad ni permiso de redistribución. Parámetros y formato: <https://github.com/swar/nba_api/blob/master/docs/nba_api/stats/endpoints/leaguegamelog.md>.
 
 Informe oficial de disponibilidad: <https://www.nba.com/players/injury-report>. Se enlaza para consulta y se admite importar estados previos; no se descarga automáticamente ni se inventa una cobertura histórica.
 
