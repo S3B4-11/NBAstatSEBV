@@ -1,0 +1,98 @@
+# NBAstatSEBV
+
+Predicciones de NBA para **equipos y jugadores**, con Python, SQLite y una interfaz oscura en español. Proyecto independiente de Champions Stats.
+
+## Qué incluye
+
+- Ganador, puntos por equipo y total del partido, incluidas prórrogas.
+- Puntos, rebotes, asistencias, triples, robos, tapones, pérdidas y faltas de jugadores; estimación de minutos y media de puntos + rebotes + asistencias (PRA).
+- Líneas configurables por estadística de jugador, intervalos aproximados y error histórico del jugador cuando hay suficientes actuaciones de prueba.
+- Estadísticas **oficiales** de equipos que se habilitan al reunir cobertura suficiente; no se inventan totales sumando jugadores incompletos.
+- Evaluación cronológica, comparación con una referencia y tabla descargable de lo estimado frente a lo ocurrido.
+- Actualización privada opcional en Streamlit Cloud, cuota limitada, caché compartida y claves fuera de Git.
+
+**Estado de esta entrega:** integración validada con respuestas controladas y pruebas sintéticas de código. Todavía no hay prueba autenticada de tu cuenta ni porcentaje de acierto deportivo verificado. La aplicación arranca vacía hasta descargar partidos reales y no muestra estadísticas ficticias.
+
+## API gratuita que necesitas
+
+Se utiliza **API-NBA de API-SPORTS**, no SoccersAPI, football-data.org ni API-Basketball. La documentación del proveedor anuncia 100 consultas diarias y 10 por minuto en el plan gratuito, con estadísticas de equipos y jugadores. No contrates un plan de pago para empezar.
+
+1. Regístrate en <https://dashboard.api-football.com/> y selecciona **NBA**.
+2. En **Account → My Access**, copia tu clave privada.
+3. Guárdala únicamente en el `.env` local o en los secretos de Streamlit, como se indica abajo.
+4. Usa **COMPROBAR_API.bat** para comprobar la cuenta y los recursos reales sin mostrar claves ni datos personales. Que un endpoint exista no garantiza que una temporada tenga todos los campos.
+
+Las claves que configuraste para Champions no corresponden a este proveedor. No las publiques ni las envíes por chat. Consulta [FUENTES.md](docs/FUENTES.md).
+
+## Windows sin Git
+
+1. En GitHub pulsa **Code → Download ZIP** y **Extraer todo**.
+2. Entra en la carpeta que contiene `streamlit_app.py` y `pyproject.toml`.
+3. Haz doble clic en **CONFIGURAR_WINDOWS.bat**. Se necesita Python 3.11–3.13; se recomienda 3.12. Si solo tienes Python Install Manager, puedes instalarlo con `py install 3.12`.
+4. El instalador abre tu archivo privado `.env`. Completa:
+
+```dotenv
+API_SPORTS_KEY="PEGA_AQUI_TU_CLAVE_DE_API_SPORTS"
+NBA_DB=data/nba.sqlite
+NBA_DAILY_BUDGET=85
+NBA_HISTORY_SEASONS=3
+NBA_BOX_GAMES_PER_SYNC=12
+NBA_AUTO_SYNC=false
+```
+
+5. Guarda desde **Archivo → Guardar** (en Bloc de notas en español suele ser Ctrl+G). No edites `.env.example` para colocar una clave real.
+6. Ejecuta **REVISAR_CLAVE.bat**, luego **COMPROBAR_API.bat** y **ACTUALIZAR_DATOS.bat**. Los dos últimos consultan la API y consumen cuota.
+7. Abre **ABRIR_APP.bat** y conserva su ventana abierta.
+
+El enlace `localhost` funciona solo en tu computador. La primera descarga puede tardar varios minutos por las pausas que respetan el plan gratuito. Se conserva el progreso si se agota la cuota.
+
+## Streamlit Cloud
+
+Despliega este repositorio, rama `main`, archivo `streamlit_app.py`, Python 3.12. En **Settings → Secrets** coloca estas variables de raíz, sin una sección `[secrets]`:
+
+```toml
+API_SPORTS_KEY = "PEGA_AQUI_TU_CLAVE_PRIVADA"
+NBA_AUTO_SYNC = true
+NBA_DAILY_BUDGET = "85"
+NBA_HISTORY_SEASONS = "3"
+NBA_BOX_GAMES_PER_SYNC = "12"
+```
+
+Guarda y usa **Reboot app** una vez. El servidor descarga, entrena y comparte datos/modelos entre visitantes. Revisa nuevas descargas como máximo cada 12 horas de uso y comparte su caché. No hay botones públicos para gastar cuota o acceder a claves.
+
+SQLite y los modelos se guardan en el disco privado del servidor, no en GitHub. Si Cloud pierde su disco se reconstruyen consumiendo cuota; los snapshots históricos privados perdidos no reaparecen. El contador de esta instalación no conoce las llamadas de tu computador ni las realizadas antes de perder el disco. El proveedor controla el cupo real de la cuenta. No se garantiza persistencia ni una tarea automática mientras la app está dormida.
+
+## Qué tarda más con la versión gratuita
+
+Los calendarios/resultados y los registros de jugadores se solicitan por temporada. Las estadísticas oficiales de equipos requieren una llamada por partido; se descargan por lotes y se distribuyen entre entrenamiento, validación y prueba. Por eso puntos y jugadores pueden estar disponibles antes que las estadísticas avanzadas de equipos. Ejecutar varias veces no garantiza superar la cuota y puede desperdiciarla; consulta la cobertura y continúa cuando se renueve.
+
+No se completa una estadística desconocida con cero. Una actuación DNP o sin minutos conocidos no se trata como un partido de cero puntos. Los jugadores se muestran por su último equipo observado, sin afirmar que estén convocados.
+
+## Lesiones y participación
+
+El catálogo de API-NBA revisado no documenta un endpoint de lesiones. No se promete un feed automático inexistente. La app enlaza al informe oficial de la NBA y admite importar **snapshots privados observados antes del partido**, mediante CSV. Ver [DATOS_Y_MODELO.md](docs/DATOS_Y_MODELO.md).
+
+Las proyecciones de jugadores están condicionadas a que participen. Una baja `OUT` previa oculta su proyección; no reduce arbitrariamente las probabilidades del equipo. No hay un modelo entrenado de DNP, lesiones, quinteto o cambios de entrenador. Esas variables necesitan historial previo verificable para probar su aportación.
+
+## Cómo medir el acierto
+
+En **Evaluación** se muestra acierto del ganador, log loss, MAE por estadística, cobertura y referencia. Puedes filtrar el backtest por jugador y descargarlo. El 80 % de un intervalo es un objetivo aproximado de cobertura, no un 80 % de acierto del valor exacto. La probabilidad de superar una línea usa errores de validación, no es un porcentaje de rentabilidad ni una promesa de acierto.
+
+Los modelos se eligen con validación, nunca mirando qué candidato gana en prueba. Se reservan fechas posteriores y se exige muestra suficiente por objetivo. Las métricas de actuaciones de jugadores no representan casos de ausencia y varias filas de un partido no son observaciones independientes. Consulta [el método](docs/DATOS_Y_MODELO.md).
+
+## Terminal, Linux y macOS
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m nba_stats setup
+# Edita .env en tu editor privado.
+.venv/bin/python -m nba_stats diagnose
+.venv/bin/python -m nba_stats audit
+.venv/bin/python -m nba_stats sync
+.venv/bin/python -m streamlit run streamlit_app.py
+```
+
+En Windows usa `.venv\Scripts\python.exe`. **ENTRENAR_MODELO.bat** vuelve a entrenar sin consultar APIs. `python -m nba_stats coverage` muestra filas disponibles. Las pruebas de desarrollo se ejecutan con `python -m pytest -q`; no certifican precisión deportiva.
+
+Código MIT. Las condiciones de los datos y marcas son independientes; el acceso gratuito a una API no concede automáticamente permiso para redistribuir o monetizar su contenido. No hay afiliación con la NBA ni garantías sobre próximos partidos.
