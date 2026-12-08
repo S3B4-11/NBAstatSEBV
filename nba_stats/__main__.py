@@ -8,7 +8,7 @@ import pandas as pd
 from nba_stats import config
 from nba_stats.engine import load, update
 from nba_stats.predict import import_availability
-from nba_stats.provider import API, ProviderError
+from nba_stats.provider import ProviderError, audit_access
 from nba_stats.store import Store
 
 
@@ -48,30 +48,10 @@ def main(argv=None):
             )
             return
         if args.command == "audit":
-            api = API(store)
-            try:
-                status = api.get("/status")
-                seasons = sorted(api.get("/seasons"), reverse=True)
-                if not seasons:
-                    raise ProviderError("La cuenta no devuelve temporadas.")
-                games = api.get("/games", {"league": "standard", "season": seasons[0]})
-                finished = [g for g in games if (g.get("status") or {}).get("short") == 3]
-                result = {
-                    **status,
-                    "season": seasons[0],
-                    "games_returned": len(games),
-                    "team_statistics": False,
-                    "player_statistics": False,
-                }
-                if finished:
-                    mid = finished[-1]["id"]
-                    result["team_statistics"] = bool(api.get("/games/statistics", {"id": mid}))
-                    result["player_statistics"] = bool(
-                        api.get("/players/statistics", {"game": mid})
-                    )
-                print(json.dumps(result, ensure_ascii=False))
-            finally:
-                api.close()
+            result = audit_access(store)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            if result["errors"]:
+                raise SystemExit(2)
             return
         if args.command == "import-availability":
             n = import_availability(
@@ -89,7 +69,10 @@ def main(argv=None):
             )
             raise SystemExit(2)
         print("Modelo guardado. Abre ABRIR_APP.bat y revisa Evaluación.")
-    except (ValueError, ProviderError, RuntimeError):
+    except ProviderError as error:
+        print(f"Operación incompleta: {error}")
+        raise SystemExit(2) from None
+    except (ValueError, RuntimeError):
         print(
             "Operación incompleta. Revisa la clave privada, acceso NBA, filtros y cuota en tu panel. No compartas credenciales."
         )

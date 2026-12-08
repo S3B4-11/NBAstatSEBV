@@ -46,6 +46,16 @@ NBA_AUTO_SYNC=false
 
 El enlace `localhost` funciona solo en tu computador. La primera descarga puede tardar varios minutos por las pausas que respetan el plan gratuito. Se conserva el progreso si se agota la cuota.
 
+### Si API-NBA rechaza una consulta
+
+Ejecuta `COMPROBAR_API.bat` con el código actualizado. El diagnóstico imprime el recurso, la temporada y una categoría segura: `AUTH` (credencial), `QUOTA` (cuota), `SEASON_ACCESS` (temporada restringida), `FILTER_REJECTED` (filtros) o `API_RESPONSE` (otro rechazo). No imprime la clave, el cuerpo de error ni datos personales de la cuenta. Puedes compartir esta salida de diagnóstico; no compartas `.env` ni el JSON completo del Live Tester.
+
+`/seasons` es un catálogo: que un año figure allí no demuestra que tu cuenta tenga acceso a sus partidos. La descarga continúa con otras temporadas del lote cuando el proveedor restringe explícitamente una. Si el mensaje sugiere un rango de años, se comprueba contra el catálogo y se permiten hasta tres consultas de calendario adicionales dentro de la cuota. Los fallos de clave, cuota o filtros detienen la consulta para no repetir peticiones incompatibles. Una respuesta vacía sigue siendo ausencia de datos, no un entrenamiento válido.
+
+Descargar temporadas antiguas no habilita el calendario actual ni demuestra acceso a estadísticas de jugadores. `COMPROBAR_API.bat` comprueba por separado los recursos de equipos y jugadores de un partido finalizado accesible. No compres un plan para resolver un rechazo sin confirmar antes el recurso y la temporada en el panel.
+
+Para actualizar una instalación descargada como ZIP sin perder su configuración, descarga y extrae el ZIP nuevo en otra carpeta. Copia `nba_stats/provider.py`, `nba_stats/__main__.py` y `streamlit_app.py` sobre esos mismos archivos de tu instalación actual. Conserva tu `.env`, `data`, `artifacts` y `.venv`. Cierra la app antes de reemplazar los archivos; después ejecuta `COMPROBAR_API.bat`.
+
 ## Streamlit Cloud
 
 Despliega este repositorio, rama `main`, archivo `streamlit_app.py`, Python 3.12. En **Settings → Secrets** coloca estas variables de raíz, sin una sección `[secrets]`:

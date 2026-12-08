@@ -82,6 +82,12 @@ if status and status.get("errors"):
     st.warning(
         "La carga está incompleta o falta acceso. Se conservan los datos recibidos. Revisa tu clave privada, cobertura y cuota de API-NBA."
     )
+if status and status.get("warnings"):
+    st.warning("Hay temporadas o recursos sin cobertura. Consulta el diagnóstico de la descarga.")
+if status and (status.get("errors") or status.get("warnings")):
+    with st.expander("Diagnóstico de la descarga (sin credenciales)"):
+        for message in [*status.get("errors", []), *status.get("warnings", [])]:
+            st.text(message)
 if games.empty:
     st.info(
         "Conecta API-NBA para cargar partidos reales. No se muestran predicciones ni porcentajes inventados."

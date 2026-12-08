@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
+from collections import deque
 
 import httpx
 import pandas as pd
@@ -14,11 +16,128 @@ from nba_stats.config import api_key, integer
 
 
 class ProviderError(RuntimeError):
-    pass
+    def __init__(self, message, *, code="PROVIDER_ERROR", suggested_seasons=()):
+        super().__init__(message)
+        self.code = code
+        self.suggested_seasons = tuple(suggested_seasons)
+
+    def __str__(self):
+        text = super().__str__()
+        return text if self.code == "PROVIDER_ERROR" else f"[{self.code}] {text}"
 
 
 class QuotaError(ProviderError):
     pass
+
+
+def response_error(errors, endpoint, params, secret):
+    """Traducir categorías conocidas, sin imprimir cuerpos ni valores del proveedor."""
+    # Redactar antes de inspeccionar: incluso una clave reflejada que parezca un año
+    # no puede convertirse en parte del diagnóstico ni en una temporada de reintento.
+    raw = json.dumps(errors, ensure_ascii=False).replace(secret, "[REDACTED]").lower()
+    names = set(errors) if isinstance(errors, dict) else set()
+    fields = sorted(names.intersection({"season", "league", "id", "game", "team", "date"}))
+    season = params.get("season")
+    context = endpoint
+    if isinstance(season, int) and 2000 <= season <= 2100:
+        context += f" (temporada {season})"
+    context += ": "
+    if any(
+        s in raw for s in ("too many requests", "request limit", "requests limit", "rate limit")
+    ):
+        return QuotaError(context + "cuota o límite de consultas alcanzado.", code="QUOTA")
+    if names.intersection({"token", "key", "api_key", "api-key"}) or any(
+        s in raw for s in ("invalid api key", "invalid api-key", "missing api key")
+    ):
+        return ProviderError(context + "credencial rechazada por API-NBA.", code="AUTH")
+    if (
+        season is not None
+        and "season" in raw
+        and any(
+            s in raw
+            for s in (
+                "free plan",
+                "subscription",
+                "not have access",
+                "no access",
+                "not allowed",
+                "not available",
+                "not covered",
+                "not authorized",
+            )
+        )
+    ):
+        suggested = set()
+        for start, end in re.findall(r"\bfrom\s+(20\d{2})\s+to\s+(20\d{2})\b", raw):
+            if 0 <= int(end) - int(start) <= 25:
+                suggested.update(range(int(start), int(end) + 1))
+        # Solo la intersección con /seasons será utilizable. No adivinar años.
+        suffix = ""
+        if suggested:
+            suffix = " El proveedor sugiere: " + ", ".join(map(str, sorted(suggested))) + "."
+        return ProviderError(
+            context + "el proveedor restringe el acceso a esta temporada." + suffix,
+            code="SEASON_ACCESS",
+            suggested_seasons=sorted(suggested, reverse=True),
+        )
+    if fields or "parameter" in raw or "filter" in raw:
+        detail = " (" + ", ".join(fields) + ")" if fields else ""
+        return ProviderError(
+            context + "filtros rechazados" + detail + ". Comprueba esta consulta en Live Tester.",
+            code="FILTER_REJECTED",
+        )
+    return ProviderError(
+        context + "respuesta rechazada. Revisa el recurso en el Live Tester de NBA.",
+        code="API_RESPONSE",
+    )
+
+
+def read_game_seasons(api, report, *, progress=None, stop_after=None):
+    """Probar temporadas acotadas; solo un rechazo explícito de temporada permite continuar."""
+    announce = progress or (lambda _: None)
+    seasons = sorted({int(s) for s in api.get("/seasons", ttl=86400)}, reverse=True)
+    today = pd.Timestamp.now(tz="America/New_York")
+    current = today.year - (today.month < 7)
+    available = [s for s in seasons if 2000 <= s <= current]
+    count = integer("NBA_HISTORY_SEASONS", 3, 1, 8)
+    queue = deque(available[:count])
+    report["requested_seasons"] = list(queue)
+    if not queue:
+        raise ProviderError("La cuenta no devuelve temporadas utilizables.")
+    attempted = set()
+    loaded = 0
+    # Hasta tres consultas adicionales SOLO si el propio proveedor sugiere años.
+    while queue and len(attempted) < count + 3 and loaded < (stop_after or count):
+        season = queue.popleft()
+        if season in attempted:
+            continue
+        attempted.add(season)
+        announce(f"Cargando calendario y resultados de {season}…")
+        try:
+            data = api.get("/games", {"league": "standard", "season": season})
+        except QuotaError:
+            raise
+        except ProviderError as error:
+            if error.code != "SEASON_ACCESS":
+                raise
+            report["skipped_seasons"].append(season)
+            report["warnings"].append(str(error))
+            suggested = [
+                s for s in error.suggested_seasons if s in available and s not in attempted
+            ]
+            # Priorizar los años sugeridos para no gastar consultas en más años
+            # recientes que el mismo aviso podría excluir.
+            queue = deque([*suggested, *(s for s in queue if s not in suggested)])
+            continue
+        if not data:
+            report["warnings"].append(f"/games (temporada {season}): sin partidos devueltos.")
+            continue
+        loaded += 1
+        yield season, data
+    if not loaded:
+        report["errors"].append(
+            "No se recibió ningún calendario utilizable. Revisa los avisos de temporadas y el acceso de la cuenta; no compres un plan sin comprobar la cobertura."
+        )
 
 
 def box_queue(frame, complete, attempts, limit):
@@ -97,10 +216,13 @@ class API:
             raise ProviderError(
                 "API-NBA no entregó una respuesta válida. Se conserva el progreso."
             ) from None
-        if not isinstance(payload, dict) or payload.get("errors"):
-            raise ProviderError(
-                "API-NBA rechazó los filtros o el recurso. Comprueba acceso y cobertura en tu panel."
-            )
+        if not isinstance(payload, dict):
+            raise ProviderError("API-NBA no entregó el formato esperado.")
+        if payload.get("errors"):
+            error = response_error(payload["errors"], endpoint, params, self.secret)
+            if isinstance(error, QuotaError):
+                self.store.set_state("quota_blocked", day)
+            raise error
         data = payload.get("response")
         if data is None:
             raise ProviderError("API-NBA no entregó el formato esperado.")
@@ -119,19 +241,20 @@ class API:
 
 def sync(store, *, audit=False, progress=None, api_factory=API):
     api = api_factory(store)
-    report = {"seasons": [], "games": 0, "player_rows": 0, "team_boxes": 0, "errors": []}
+    report = {
+        "seasons": [],
+        "skipped_seasons": [],
+        "games": 0,
+        "player_rows": 0,
+        "team_boxes": 0,
+        "errors": [],
+        "warnings": [],
+    }
     announce = progress or (lambda _: None)
     try:
         if audit:
             status = api.get("/status")
             report["account"] = status
-        seasons = sorted([int(s) for s in api.get("/seasons", ttl=86400)], reverse=True)
-        # No solicitar temporadas futuras que el proveedor solo anunció.
-        today = pd.Timestamp.now(tz="America/New_York")
-        current = today.year - (today.month < 7)
-        selected = [s for s in seasons if s <= current][: integer("NBA_HISTORY_SEASONS", 3, 1, 8)]
-        if not selected:
-            raise ProviderError("La cuenta no devuelve temporadas utilizables.")
         teams = api.get("/teams", {"league": "standard"}, ttl=86400)
         store.upsert(
             "teams",
@@ -141,16 +264,20 @@ def sync(store, *, audit=False, progress=None, api_factory=API):
                 if t.get("nbaFranchise") and not t.get("allStar")
             ],
         )
-        for season in selected:
-            announce(f"Cargando calendario y resultados de {season}…")
-            parsed = schema.games(api.get("/games", {"league": "standard", "season": season}))
+        for season, data in read_game_seasons(api, report, progress=announce):
+            parsed = schema.games(data)
             valid_ids = set(store.frame("teams").get("id", pd.Series(dtype=str)).astype(str))
             parsed = [g for g in parsed if g["home"] in valid_ids and g["away"] in valid_ids]
             store.upsert("games", parsed)
             report["games"] += len(parsed)
-            report["seasons"].append(season)
+            if parsed:
+                report["seasons"].append(season)
+            else:
+                report["warnings"].append(
+                    f"Temporada {season}: la respuesta no contiene partidos NBA utilizables."
+                )
         known = {g["id"]: g for g in store.frame("games").to_dict("records")}
-        for season in selected:
+        for season in report["seasons"]:
             announce(f"Cargando registros de jugadores de {season}…")
             try:
                 data = api.get("/players/statistics", {"season": season})
@@ -189,4 +316,40 @@ def sync(store, *, audit=False, progress=None, api_factory=API):
     finally:
         api.close()
     store.set_state("last_sync", report)
+    return report
+
+
+def audit_access(store, *, api_factory=API):
+    """Diagnóstico compartible, sin credenciales, cuerpos de error ni datos de cuenta."""
+    api = api_factory(store)
+    report = {"errors": [], "warnings": [], "skipped_seasons": []}
+    try:
+        report.update(api.get("/status"))
+        for season, data in read_game_seasons(api, report, stop_after=1):
+            report.update(season=season, games_returned=len(data))
+            finished = schema.games(data)
+            finished = [g for g in finished if g["status"] == "FINISHED"]
+            if not finished:
+                report["warnings"].append(
+                    "No hay partidos finalizados utilizables para comprobar estadísticas."
+                )
+                break
+            mid = max(finished, key=lambda g: g["date"])["id"]
+            # Cada recurso tiene su resultado: un fallo no oculta las demás comprobaciones.
+            for name, endpoint, params in [
+                ("team_statistics", "/games/statistics", {"id": mid}),
+                ("player_statistics", "/players/statistics", {"game": mid}),
+            ]:
+                try:
+                    report[name] = bool(api.get(endpoint, params))
+                except QuotaError:
+                    raise
+                except ProviderError as error:
+                    report[name] = False
+                    report["errors"].append(str(error))
+            break
+    except (ProviderError, RuntimeError) as error:
+        report["errors"].append(str(error))
+    finally:
+        api.close()
     return report

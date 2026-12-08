@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from nba_stats import config
-from nba_stats.provider import API, ProviderError
+from nba_stats.provider import API, ProviderError, QuotaError, audit_access, sync
 from nba_stats.schema import games
 from nba_stats.store import Store
 
@@ -108,3 +108,195 @@ def test_official_boxes_backfill_all_time_segments(trained):
     assert len({r["id"] for r in result}) == 12
     complete = [r["id"] for r in result]
     assert not set(complete).intersection(r["id"] for r in box_queue(frame, complete, {}, 12))
+
+
+def game_response(season):
+    return {
+        "id": season,
+        "league": "standard",
+        "season": season,
+        "stage": 2,
+        "date": {"start": f"{season}-10-25T22:00:00Z"},
+        "status": {"short": 3},
+        "teams": {"home": {"id": 1, "name": "A"}, "visitors": {"id": 2, "name": "B"}},
+        "scores": {"home": {"points": 110}, "visitors": {"points": 105}},
+    }
+
+
+def test_explicit_season_restrictions_preserve_download_and_try_suggested_years(
+    account, monkeypatch
+):
+    monkeypatch.setenv("NBA_HISTORY_SEASONS", "3")
+    monkeypatch.setenv("NBA_BOX_GAMES_PER_SYNC", "0")
+    calls = []
+    today = pd.Timestamp.now(tz="America/New_York")
+    current = today.year - (today.month < 7)
+    recent = [current - i for i in range(3)]
+    allowed = [current - i for i in range(3, 6)]
+
+    def handler(request):
+        path, params = request.url.path, dict(request.url.params)
+        calls.append((path, params))
+        if path == "/teams":
+            data = [{"id": i, "nbaFranchise": True} for i in [1, 2]]
+        elif path == "/seasons":
+            data = [*recent, *allowed]
+        elif path == "/games":
+            season = int(params["season"])
+            if season in recent:
+                return httpx.Response(
+                    200,
+                    json={
+                        "errors": {
+                            "plan": f"Free plans do not have access to this season, try from {min(allowed)} to {max(allowed)}."
+                        },
+                        "response": [],
+                    },
+                )
+            data = [game_response(season)]
+        else:
+            assert path == "/players/statistics"
+            assert int(params["season"]) in allowed
+            data = []
+        return httpx.Response(200, json={"errors": [], "response": data})
+
+    report = sync(
+        account,
+        api_factory=lambda store: API(store, transport=httpx.MockTransport(handler), interval=0),
+    )
+    assert report["seasons"] == allowed
+    assert report["skipped_seasons"] == recent[:1]
+    assert report["games"] == 3
+    assert set(account.frame("games").season) == set(allowed)
+    assert "SEASON_ACCESS" in report["warnings"][0]
+    assert len([p for p, _ in calls if p == "/games"]) == 4
+    assert account.state("last_sync") == report
+
+
+@pytest.mark.parametrize(
+    "errors,code,marker",
+    [
+        (
+            {"league": "The league parameter does not exist. PRIVATE_TEST_EMAIL"},
+            "FILTER_REJECTED",
+            "league",
+        ),
+        ({"token": "Invalid API key TEST_PRIVATE_SECRET_123"}, "AUTH", "credencial"),
+        (
+            {"unknown": "TEST_PRIVATE_SECRET_123 https://private.invalid PRIVATE_TEST_EMAIL"},
+            "API_RESPONSE",
+            "/games",
+        ),
+    ],
+)
+def test_diagnostic_explains_rejection_without_exposing_body(account, errors, code, marker):
+    api = API(
+        account,
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"errors": errors, "response": []})
+        ),
+        interval=0,
+    )
+    with pytest.raises(ProviderError) as caught:
+        api.get("/games", {"league": "standard", "season": 2026})
+    api.close()
+    message = str(caught.value)
+    assert caught.value.code == code
+    assert all(part in message for part in [marker, "2026", "/games"])
+    assert all(
+        part not in message
+        for part in ["TEST_PRIVATE_SECRET_123", "PRIVATE_TEST_EMAIL", "https://"]
+    )
+    with account.connect() as con:
+        assert con.execute("SELECT COUNT(*) FROM cache").fetchone()[0] == 0
+
+
+def test_http_200_quota_error_stops_more_requests(account):
+    calls = []
+
+    def handler(_):
+        calls.append(1)
+        return httpx.Response(
+            200,
+            json={"errors": {"requests": "You have reached the request limit."}, "response": []},
+        )
+
+    api = API(account, transport=httpx.MockTransport(handler), interval=0)
+    for _ in range(2):
+        with pytest.raises(QuotaError):
+            api.get("/games", {"season": 2026})
+    api.close()
+    assert len(calls) == 1
+
+
+def test_filter_error_does_not_waste_quota_trying_other_seasons(account, monkeypatch):
+    monkeypatch.setenv("NBA_HISTORY_SEASONS", "3")
+    calls = []
+
+    def handler(request):
+        path = request.url.path
+        calls.append(path)
+        data = []
+        if path == "/seasons":
+            data = [2025, 2024, 2023]
+        elif path == "/games":
+            return httpx.Response(
+                200, json={"errors": {"league": "Invalid parameter."}, "response": []}
+            )
+        return httpx.Response(200, json={"errors": [], "response": data})
+
+    account.upsert("games", [{"id": "existing", "season": 2023}])
+    report = sync(
+        account,
+        api_factory=lambda store: API(store, transport=httpx.MockTransport(handler), interval=0),
+    )
+    assert calls.count("/games") == 1
+    assert "FILTER_REJECTED" in report["errors"][0]
+    assert list(account.frame("games").id) == ["existing"]
+
+
+def test_audit_continues_past_restricted_season_and_reports_each_resource(account):
+    closed = []
+
+    class FakeAPI:
+        def __init__(self, store):
+            pass
+
+        def get(self, path, params=None, **kwargs):
+            if path == "/status":
+                return {"subscription_active": True, "daily_limit": 100}
+            if path == "/seasons":
+                return [2025, 2024]
+            if path == "/games":
+                if params["season"] == 2025:
+                    raise ProviderError("Temporada restringida.", code="SEASON_ACCESS")
+                return [game_response(2024)]
+            if path == "/games/statistics":
+                raise ProviderError("Recurso rechazado.", code="FILTER_REJECTED")
+            assert path == "/players/statistics"
+            return [{"min": "30:00", "points": 15}]
+
+        def close(self):
+            closed.append(True)
+
+    report = audit_access(account, api_factory=FakeAPI)
+    assert report["season"] == 2024
+    assert report["skipped_seasons"] == [2025]
+    assert report["team_statistics"] is False
+    assert report["player_statistics"] is True
+    assert "FILTER_REJECTED" in report["errors"][0]
+    assert len(report["warnings"]) == 1
+    assert closed == [True]
+
+
+def test_cli_audit_prints_safe_diagnostic_even_when_check_fails(monkeypatch, tmp_path, capsys):
+    from nba_stats import __main__ as cli
+
+    monkeypatch.setenv("NBA_DB", str(tmp_path / "audit.sqlite"))
+    monkeypatch.setattr(
+        cli, "audit_access", lambda _: {"errors": ["[FILTER_REJECTED] /games: filtro league."]}
+    )
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["audit"])
+    assert caught.value.code == 2
+    assert "FILTER_REJECTED" in capsys.readouterr().out

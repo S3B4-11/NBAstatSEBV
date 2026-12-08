@@ -10,6 +10,7 @@
 - `/games/statistics?id=GAME_ID`: box score oficial de ambos equipos, con una solicitud por partido. El cliente reanuda los lotes y no deduce totales oficiales de filas incompletas de jugadores.
 - `/status`: diagnóstico de suscripción y límite; se omiten nombres/correos y nunca se almacena su respuesta completa.
 - Un HTTP 200 puede contener `errors` o un conjunto vacío. Se detecta; vacío no se presenta como cobertura completa.
+- El catálogo `/seasons` no confirma permisos de una cuenta. Los rechazos se clasifican sin exponer el cuerpo de respuesta. Solo un rechazo explícito de temporada permite pasar a otra; los años sugeridos por el proveedor se contrastan con el catálogo y se consultan dentro de un presupuesto acotado. Un histórico accesible no garantiza el calendario actual.
 - El catálogo revisado no documenta lesiones. No se implementa un endpoint imaginario.
 
 Referencias primarias:
