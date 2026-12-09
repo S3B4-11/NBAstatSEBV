@@ -2,7 +2,7 @@
 setlocal DisableDelayedExpansion
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" goto falta
-echo Comprueba acceso y campos de tu cuenta. Consume consultas de la API.
+echo Comprueba NBA_SOURCE. NBA.com no necesita clave; API-SPORTS consume cuota.
 ".venv\Scripts\python.exe" -m nba_stats audit
 if errorlevel 1 goto error
 echo Operacion completada.

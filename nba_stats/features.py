@@ -87,8 +87,14 @@ def tables(store, cutoff=None, collect=True):
         return pd.DataFrame(), pd.DataFrame(), History()
     games["date"] = pd.to_datetime(games.date, utc=True)
     games = games.loc[games.status.eq("FINISHED")]
+    # NBA.com puede tener partidos que terminan después de medianoche UTC.
+    # No dar por conocido el resultado solo porque el inicio fue ayer.
+    legacy_available = games.date.dt.floor("D") + pd.Timedelta(days=1) - pd.Timedelta(nanoseconds=1)
+    available = pd.to_datetime(games.get("outcome_available_at", legacy_available), utc=True)
+    games["available_at"] = available.fillna(legacy_available)
     if cutoff is not None:
-        games = games.loc[games.date < pd.Timestamp(cutoff).floor("D")]
+        boundary = pd.Timestamp(cutoff).floor("D")
+        games = games.loc[(games.date < boundary) & (games.available_at < boundary)]
     players = store.frame("players")
     if not players.empty:
         players["date"] = pd.to_datetime(players.date, utc=True)
@@ -104,16 +110,33 @@ def tables(store, cutoff=None, collect=True):
     )
     history = History()
     team_out, player_out = [], []
+    if not collect:
+        for _, day in games.sort_values(["date", "id"]).groupby(
+            games.date.dt.floor("D"), sort=True
+        ):
+            records = day.to_dict("records")
+            history.update(records, [p for g in records for p in by_game.get(g["id"], [])], boxes)
+        return pd.DataFrame(), pd.DataFrame(), history
+    pending = games.sort_values(["available_at", "date", "id"]).to_dict("records")
+    cursor = 0
     for _, day in games.sort_values(["date", "id"]).groupby(games.date.dt.floor("D"), sort=True):
         # groupby on the sorted frame must use aligned indices (pandas aligns the day series).
         records = day.to_dict("records")
-        if not collect:
-            history.update(records, [p for g in records for p in by_game.get(g["id"], [])], boxes)
-            continue
-        player_day = []
+        released = []
+        boundary = day.date.min().floor("D")
+        while cursor < len(pending) and pending[cursor]["available_at"] < boundary:
+            released.append(pending[cursor])
+            cursor += 1
+        history.update(released, [p for g in released for p in by_game.get(g["id"], [])], boxes)
         for g in records:
             for side, other in [("home", "away"), ("away", "home")]:
-                row = dict(game_id=g["id"], date=g["date"], team_id=g[side], side=side)
+                row = dict(
+                    game_id=g["id"],
+                    date=g["date"],
+                    available_at=g["available_at"],
+                    team_id=g[side],
+                    side=side,
+                )
                 row.update(history.team(g[side], g[other], g["date"], side == "home"))
                 for t in STATS:
                     row[t] = (
@@ -139,8 +162,10 @@ def tables(store, cutoff=None, collect=True):
                         *STATS,
                     ]
                 }
+                row["available_at"] = g["available_at"]
                 row.update(history.player(p["player_id"], own, other, g["date"], own == g["home"]))
                 player_out.append(row)
-                player_day.append(p)
-        history.update(records, player_day, boxes)
+    # Devolver también el historial completo para inspección/inferencia sin corte.
+    released = pending[cursor:]
+    history.update(released, [p for g in released for p in by_game.get(g["id"], [])], boxes)
     return pd.DataFrame(team_out), pd.DataFrame(player_out), history

@@ -2,7 +2,7 @@
 setlocal DisableDelayedExpansion
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" goto falta
-".venv\Scripts\python.exe" "scripts\comprobar_nba_gratis.py"
+".venv\Scripts\python.exe" -m nba_stats audit-nba-com
 if errorlevel 1 goto error
 pause
 exit /b 0

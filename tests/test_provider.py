@@ -292,6 +292,8 @@ def test_audit_continues_past_restricted_season_and_reports_each_resource(accoun
 def test_cli_audit_prints_safe_diagnostic_even_when_check_fails(monkeypatch, tmp_path, capsys):
     from nba_stats import __main__ as cli
 
+    monkeypatch.setenv("NBA_SOURCE", "api_sports")
+
     monkeypatch.setenv("NBA_DB", str(tmp_path / "audit.sqlite"))
     monkeypatch.setattr(
         cli, "audit_access", lambda _: {"errors": ["[FILTER_REJECTED] /games: filtro league."]}

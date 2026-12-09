@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from html import escape
 
 import numpy as np
@@ -25,7 +26,19 @@ st.markdown(
     unsafe_allow_html=True,
 )
 try:
-    st.secrets.get("NBA_AUTO_SYNC", False)
+    for name in [
+        "NBA_SOURCE",
+        "NBA_DB",
+        "NBA_AUTO_SYNC",
+        "NBA_HISTORY_SEASONS",
+        "NBA_REQUEST_TIMEOUT",
+        "API_SPORTS_KEY",
+        "NINJAS_API_KEY",
+        "NBA_DAILY_BUDGET",
+        "NBA_BOX_GAMES_PER_SYNC",
+    ]:
+        if name in st.secrets:
+            os.environ[name] = str(st.secrets[name])
 except FileNotFoundError:
     pass
 
@@ -64,6 +77,11 @@ with st.sidebar:
     )
     st.metric("Actuaciones de jugadores", int(players.played.sum()) if not players.empty else 0)
     st.caption("Incluye prórrogas. Horarios en Chile.")
+    st.caption(
+        "Fuente: NBA.com · nba_api"
+        if config.source() == "nba_com"
+        else "Fuente: API-SPORTS · histórico según plan"
+    )
     st.divider()
     st.caption(
         "Actualización privada del servidor activada."
@@ -80,7 +98,7 @@ st.markdown(
 )
 if status and status.get("errors"):
     st.warning(
-        "La carga está incompleta o falta acceso. Se conservan los datos recibidos. Revisa tu clave privada, cobertura y cuota de API-NBA."
+        "La carga está incompleta. Se conservan los datos recibidos. Consulta el diagnóstico de la fuente seleccionada."
     )
 if status and status.get("warnings"):
     st.warning("Hay temporadas o recursos sin cobertura. Consulta el diagnóstico de la descarga.")
@@ -90,20 +108,20 @@ if status and (status.get("errors") or status.get("warnings")):
             st.text(message)
 if games.empty:
     st.info(
-        "Conecta API-NBA para cargar partidos reales. No se muestran predicciones ni porcentajes inventados."
+        "Carga partidos reales con nba_api (NBA.com, sin clave). La aplicación necesita historial verificable para entrenar."
     )
     st.markdown(
-        "**En tu computador:** abre `CONFIGURAR_WINDOWS.bat`, guarda la clave en `.env` y ejecuta `ACTUALIZAR_DATOS.bat`."
+        "**En tu computador:** ejecuta `CONFIGURAR_WINDOWS.bat`, después `COMPROBAR_NBA_GRATIS.bat` y `ACTUALIZAR_DATOS.bat`. API-Ninjas es una verificación opcional con clave privada."
     )
     st.markdown(
         "**En Streamlit Cloud:** Settings → Secrets. Configura la clave privada y activa la descarga:"
     )
     st.code(
-        'API_SPORTS_KEY = "PEGA_AQUI_TU_CLAVE_PRIVADA"\nNBA_AUTO_SYNC = true\nNBA_DAILY_BUDGET = "85"',
+        'NBA_SOURCE = "nba_com"\nNBA_DB = "data/nba_com.sqlite"\nNBA_AUTO_SYNC = false',
         language="toml",
     )
     st.caption(
-        "Nunca pongas claves reales en GitHub, capturas o mensajes. El plan gratuito anunciado tiene 100 consultas/día; se reserva margen."
+        "NBA.com puede limitar o rechazar conexiones de nube. Comprueba el acceso antes de activar sincronización en Cloud. Las claves van en .env o Secrets privados."
     )
     st.stop()
 
@@ -312,7 +330,7 @@ with player_tab:
                 "Consultar informe oficial de lesiones", "https://www.nba.com/players/injury-report"
             )
             st.caption(
-                "API-NBA no documenta un recurso de lesiones en el catálogo revisado. Se admite importar snapshots privados previos; no se presentan ausencias de hoy como si se hubieran conocido en el pasado."
+                "No hay un historial de lesiones integrado y validado. Se admite importar snapshots privados previos; las plantillas actuales no confirman participación ni se aplican a partidos pasados."
             )
 
 with evaluation:
@@ -411,7 +429,7 @@ with evaluation:
 with method:
     st.subheader("De dónde sale cada estimación")
     st.write(
-        "API-NBA de API-SPORTS aporta calendarios, resultados y registros de equipos y jugadores. SQLite guarda el progreso y una caché privada. El código funciona sin datos ficticios; sin historial no publica precisión."
+        "NBA.com mediante nba_api aporta calendario y registros por partido de equipos y jugadores. SQLite conserva el progreso y la caché de esta fuente. API-Ninjas Free se usa solo en una comprobación privada y efímera: sus respuestas no se almacenan ni entrenan el modelo. Dos proveedores no demuestran mayor acierto."
     )
     st.write(
         "Se comparan medias móviles, regresión Ridge y gradient boosting por estadística, con selección por MAE de validación. El ganador compara Elo y regresión logística por log loss. Se mantienen juntos los partidos del mismo día y nunca se usan sus resultados para pronosticarlos."
@@ -425,7 +443,8 @@ with method:
     st.caption(
         "Historial retrospectivo, no seguimiento prospectivo ni garantía de rentabilidad. Datos/licencias independientes del código. Proyecto sin afiliación con la NBA."
     )
-    st.link_button("Documentación de API-NBA", "https://api-sports.io/documentation/nba/v2")
+    st.link_button("Cliente nba_api", "https://github.com/swar/nba_api")
+    st.link_button("API-Ninjas · calendario y plantillas", "https://api-ninjas.com/api/nba")
     pending = [
         k for k, v in (bundle.report["targets"] if bundle else {}).items() if not v["active"]
     ]

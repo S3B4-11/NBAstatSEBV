@@ -11,6 +11,7 @@ from nba_stats.store import Store
 
 
 def test_empty_app_no_api_or_fake_accuracy(monkeypatch, tmp_path):
+    monkeypatch.setenv("NBA_SOURCE", "api_sports")
     monkeypatch.setenv("NBA_DB", str(tmp_path / "empty.sqlite"))
     monkeypatch.setenv("NBA_AUTO_SYNC", "false")
     monkeypatch.setattr(config, "ROOT", tmp_path)
@@ -28,6 +29,7 @@ def test_empty_app_no_api_or_fake_accuracy(monkeypatch, tmp_path):
 
 
 def test_all_tabs_players_downloads_and_reruns(trained, monkeypatch, tmp_path):
+    monkeypatch.setenv("NBA_SOURCE", "api_sports")
     source, bundle = trained
     path = tmp_path / "app.sqlite"
     store = Store(path)

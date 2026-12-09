@@ -116,8 +116,10 @@ def train(store):
         "validation_start": validation.isoformat(),
         "test_start": test.isoformat(),
         "last_result": teams.date.max().isoformat(),
+        "data_source": store.state("data_source", "unlabeled"),
+        "pipeline_version": 2,
         "targets": {},
-        "policy": "60/20/20 por fechas UTC. Parámetros aprendidos antes de validación. Forma actualizada solo con resultados de días anteriores.",
+        "policy": "60/20/20 por fechas UTC. Parámetros aprendidos antes de validación. Variables previas con resultados de días anteriores y disponibilidad anterior al corte; NBA.com usa disponibilidad conservadora para partidos que cruzan medianoche.",
         "player_scope": "Solo actuaciones con minutos positivos; estimaciones condicionadas a que el jugador participe. No se evalúan ausencias ni DNP.",
     }
     models = {}
@@ -133,8 +135,10 @@ def train(store):
             else:
                 complete = valid.groupby("game_id").size()
                 valid = valid.loc[valid.game_id.isin(complete[complete.eq(2)].index)]
-            tr = valid.loc[valid.date < validation]
-            va = valid.loc[(valid.date >= validation) & (valid.date < test)]
+            tr = valid.loc[(valid.date < validation) & (valid.available_at < validation)]
+            va = valid.loc[
+                (valid.date >= validation) & (valid.date < test) & (valid.available_at < test)
+            ]
             te = valid.loc[valid.date >= test]
             sizes = {
                 "train_rows": len(tr),
@@ -233,13 +237,9 @@ def train(store):
             report["targets"][key] = item
             models[key] = model
     # Modelo independiente de ganador: jamás usar variables del mismo partido.
-    cols = [
-        c
-        for c in teams
-        if c.startswith("f_") and teams.loc[teams.date < validation, c].notna().any()
-    ]
-    tr = teams.loc[teams.date < validation]
-    va = teams.loc[(teams.date >= validation) & (teams.date < test)]
+    tr = teams.loc[(teams.date < validation) & (teams.available_at < validation)]
+    cols = [c for c in teams if c.startswith("f_") and tr[c].notna().any()]
+    va = teams.loc[(teams.date >= validation) & (teams.date < test) & (teams.available_at < test)]
     te = teams.loc[teams.date >= test]
     candidate = make_pipeline(
         SimpleImputer(strategy="median", add_indicator=True),

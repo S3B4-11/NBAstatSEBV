@@ -20,6 +20,8 @@ class Store:
                 CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY, at REAL, payload TEXT);
                 CREATE TABLE IF NOT EXISTS requests(day TEXT PRIMARY KEY, n INTEGER);
                 CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, payload TEXT);
+                CREATE TABLE IF NOT EXISTS provider_requests(provider TEXT, period TEXT, n INTEGER,
+                    PRIMARY KEY(provider,period));
             """)
 
     @contextmanager
@@ -95,6 +97,25 @@ class Store:
                 "INSERT OR REPLACE INTO state VALUES (?,?)", (key, json.dumps(now + seconds))
             )
         return True
+
+    def reserve_windows(self, provider, windows):
+        """Contadores propios, sin respuestas del proveedor. Todo o nada por solicitud."""
+        with self.connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            for period, limit in windows:
+                row = con.execute(
+                    "SELECT n FROM provider_requests WHERE provider=? AND period=?",
+                    (provider, period),
+                ).fetchone()
+                if row and row[0] >= limit:
+                    raise RuntimeError(
+                        "Presupuesto local de API-Ninjas alcanzado. Espera la renovación del período."
+                    )
+            for period, _ in windows:
+                con.execute(
+                    "INSERT INTO provider_requests VALUES (?,?,1) ON CONFLICT(provider,period) DO UPDATE SET n=n+1",
+                    (provider, period),
+                )
 
     def state(self, key, default=None):
         with self.connect() as con:

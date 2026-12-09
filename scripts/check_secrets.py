@@ -33,10 +33,10 @@ for name in names:
         text = (ROOT / p).read_text(encoding="utf-8")
     except (UnicodeError, OSError):
         continue
-    for m in re.finditer(r'API_SPORTS_KEY\s*[=:]\s*[\'"]([^\'"\n]+)[\'"]', text):
+    for m in re.finditer(r'(?:API_SPORTS_KEY|NINJAS_API_KEY)\s*[=:]\s*[\'"]([^\'"\n]+)[\'"]', text):
         value = m[1].upper()
         if len(value) > 10 and not any(
-            k in value for k in ["PEGA_", "TU_", "TEST_", "API_SPORTS_KEY"]
+            k in value for k in ["PEGA_", "TU_", "TEST_", "API_SPORTS_KEY", "NINJAS_API_KEY"]
         ):
             bad.append(name)
 if bad:

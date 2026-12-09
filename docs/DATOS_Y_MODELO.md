@@ -6,13 +6,13 @@ Equipo: dos filas por partido, con puntos y estadísticas oficiales cuando exist
 
 SQLite contiene datos normalizados, caché privada de respuestas, presupuesto diario, cursores de descarga y comparaciones históricas. Nada de ello se incluye en Git. Los identificadores se guardan como cadenas y las fechas en UTC; la interfaz muestra America/Santiago.
 
-Las estadísticas oficiales de equipos se obtienen en lotes equilibrados entre las fechas de entrenamiento, validación y prueba. Las respuestas incompletas se conservan, pero no se rellenan con cero. Se evita insistir durante una semana en partidos sin todos los campos. Un objetivo solo se entrena si tiene cobertura en los tres segmentos.
+NBA.com entrega los registros de equipos por temporada y fase. La alternativa API-SPORTS obtiene box scores en lotes equilibrados entre entrenamiento, validación y prueba. Las respuestas incompletas se conservan, pero no se rellenan con cero. Se evita insistir durante una semana en partidos sin todos los campos. Un objetivo solo se entrena si tiene cobertura en los tres segmentos.
 
 ## Variables disponibles antes del partido
 
 - Forma de equipos: estadísticas a favor/en contra y del rival, Elo, localía y descanso desde el último encuentro conocido.
 - Forma individual: últimas 5/10 actuaciones, minutos previos, tasas por minuto previas, descanso y contexto del equipo/rival.
-- Se generan primero las variables de todos los partidos del mismo día UTC y después se incorporan sus resultados. No se utiliza la actuación actual, ni los minutos reales de ese encuentro, para predecirla.
+- Antes de generar variables de un día UTC se incorporan únicamente resultados con disponibilidad anterior a ese corte. Los resultados del mismo día no entran en sus propias variables. No se utiliza la actuación actual, ni los minutos reales de ese encuentro, para predecirla.
 - No se incluyen el identificador del jugador ni el del partido como variables para memorizar resultados.
 
 ## Protocolo
@@ -50,4 +50,14 @@ Una baja OUT oculta la proyección del jugador. No se redistribuyen sus minutos 
 
 ## Límites pendientes
 
-Esta versión no anuncia precisión sin datos reales. El código se comprueba con escenarios sintéticos y respuestas controladas, que no son evidencia deportiva. Falta validar la cuenta del propietario, reunir historial con cobertura verificable, estudiar calibración y confirmar con predicciones guardadas antes de nuevos partidos. El acierto del ganador por sí solo no demuestra rentabilidad de apuestas.
+Esta versión no anuncia precisión sin datos reales. El código se comprueba con escenarios sintéticos y respuestas controladas, que no son evidencia deportiva. La descarga real de NBA.com fue comprobada en el entorno de desarrollo. Falta comprobar API-Ninjas con la clave privada del propietario, estudiar calibración y confirmar el rendimiento con predicciones guardadas antes de nuevos partidos. El acierto del ganador por sí solo no demuestra rentabilidad de apuestas.
+
+## Integración nba_api y verificación Ninjas
+
+La descarga principal usa `ScheduleLeagueV2`, `LeagueGameLog` (equipos) y `PlayerGameLogs` (jugadores), con temporada explícita y fases Regular Season/Playoffs. Excluye pretemporada y All-Star mediante el identificador oficial de partido; conserva prórrogas. Los partidos con dos registros de equipo incompatibles o marcador contradictorio con el calendario se omiten, sin escoger silenciosamente uno. Solo se enlazan jugadores con partidos finalizados y franquicias del cruce conocidos. DNP o minutos ausentes siguen sin ser actuaciones de cero.
+
+`NBA_SOURCE=nba_com` usa identificadores de NBA.com y una base separada de API-SPORTS. No se unen proveedores por coincidencias de números o nombres. La versión 2 invalida artefactos anteriores y añade una disponibilidad conservadora de resultados para los partidos que cruzan medianoche UTC. El historial solo incorpora resultados con disponibilidad anterior al corte de predicción; los targets de entrenamiento y validación también deben estar disponibles antes del siguiente corte. Los objetivos y métricas se calculan con resultados reales descargados, nunca con los datos sintéticos de las pruebas.
+
+Ninjas Free solo se consulta en una operación privada de diagnóstico con hasta dos peticiones: calendario del día US/Eastern y plantilla de una franquicia. Los cruces se contrastan por códigos oficiales y hora dentro de 15 minutos. Los nombres de jugadores solo se cuentan como coincidencias si identifican exactamente un jugador; ninguna coincidencia cambia un ID o un historial. La plantilla no es una convocatoria ni un informe médico. Las respuestas de Ninjas no se guardan, no se exportan y no alimentan features, entrenamientos o backtests. Solo se persisten contadores operativos propios para limitar solicitudes (por defecto 2.800/mes y 90/hora en esta instalación); no conocen llamadas de otras instalaciones ni del panel.
+
+Añadir una segunda consulta de datos no acredita mayor acierto. Es necesario medir candidatos sobre las mismas fechas y observaciones de prueba. La cobertura y la actualidad pueden mejorar la información disponible, pero no constituyen por sí mismas una mejora estadística demostrada.

@@ -15,30 +15,47 @@ from nba_stats.store import Store
 def main(argv=None):
     p = argparse.ArgumentParser(description="NBAstatSEBV: operaciones privadas")
     sub = p.add_subparsers(dest="command", required=True)
-    for name in ["setup", "diagnose", "sync", "train", "audit", "coverage"]:
+    for name in [
+        "setup",
+        "diagnose",
+        "sync",
+        "train",
+        "audit",
+        "audit-nba-com",
+        "audit-ninjas",
+        "coverage",
+    ]:
         sub.add_parser(name)
     imp = sub.add_parser("import-availability")
     imp.add_argument("file")
     args = p.parse_args(argv)
     if args.command == "setup":
         config.setup()
-        print("Abre .env junto a streamlit_app.py y guarda allí API_SPORTS_KEY. No la publiques.")
+        print(
+            "NBA.com no necesita clave. En tu .env privado puedes añadir NINJAS_API_KEY para la verificación opcional. No publiques claves."
+        )
         return
     if args.command == "diagnose":
-        try:
-            config.api_key()
-            result = True
-        except ValueError:
-            result = False
+        flags = {}
+        for key in ["API_SPORTS_KEY", "NINJAS_API_KEY"]:
+            try:
+                config.private_key(key)
+                flags[key + "_leida"] = True
+            except ValueError:
+                flags[key + "_leida"] = False
         print(
             json.dumps(
-                {"API_SPORTS_KEY_leida": result, "archivo_esperado": str(config.ROOT / ".env")},
+                {
+                    **flags,
+                    "NBA_SOURCE": config.source(),
+                    "archivo_esperado": str(config.ROOT / ".env"),
+                },
                 ensure_ascii=False,
             )
         )
         return
-    store = Store(config.db_path())
     try:
+        store = Store(config.db_path("nba_com" if args.command == "audit-nba-com" else None))
         if args.command == "coverage":
             print(
                 json.dumps(
@@ -47,8 +64,17 @@ def main(argv=None):
                 )
             )
             return
-        if args.command == "audit":
-            result = audit_access(store)
+        if args.command in {"audit", "audit-nba-com", "audit-ninjas"}:
+            if args.command == "audit-ninjas":
+                from nba_stats.ninjas import check
+
+                result = check(store)
+            elif args.command == "audit-nba-com" or config.source() == "nba_com":
+                from nba_stats.nba_com import audit_access as nba_audit
+
+                result = nba_audit(store)
+            else:
+                result = audit_access(store)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             if result["errors"]:
                 raise SystemExit(2)
@@ -62,19 +88,26 @@ def main(argv=None):
         if args.command == "sync":
             report = update(store, progress=print)
             print(json.dumps(report, ensure_ascii=False, indent=2))
+        print(
+            "Preparando modelos y evaluación con el historial local. Puede tardar varios minutos; este paso no consulta APIs."
+        )
         bundle, status = load(store, allow_sync=False)
         if bundle is None:
-            print(
-                "No se pudo entrenar: faltan resultados completos suficientes. La descarga se conserva."
-            )
+            print("No se pudo entrenar. Se conserva la descarga; consulta el diagnóstico:")
+            print(json.dumps(status, ensure_ascii=False, indent=2))
             raise SystemExit(2)
         print("Modelo guardado. Abre ABRIR_APP.bat y revisa Evaluación.")
+    except ImportError:
+        print(
+            "Faltan dependencias. Ejecuta CONFIGURAR_WINDOWS.bat para instalar nba_api en el entorno del proyecto."
+        )
+        raise SystemExit(2) from None
     except ProviderError as error:
         print(f"Operación incompleta: {error}")
         raise SystemExit(2) from None
     except (ValueError, RuntimeError):
         print(
-            "Operación incompleta. Revisa la clave privada, acceso NBA, filtros y cuota en tu panel. No compartas credenciales."
+            "Operación incompleta. Revisa NBA_SOURCE, la instalación y la conexión. Para audit-ninjas configura NINJAS_API_KEY en el .env privado. No compartas credenciales."
         )
         raise SystemExit(2) from None
 

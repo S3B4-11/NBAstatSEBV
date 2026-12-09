@@ -48,7 +48,8 @@ if errorlevel 1 goto error
 if errorlevel 1 goto error
 echo.
 echo Instalacion terminada. Se abrira el archivo PRIVADO .env.
-echo Completa API_SPORTS_KEY, guarda desde Archivo - Guardar y cierra el editor.
+echo NBA.com no necesita clave. NINJAS_API_KEY es opcional y va solo en este .env.
+echo Guarda desde Archivo - Guardar y cierra el editor.
 echo No copies las claves a .env.example ni a GitHub.
 echo.
 start /wait "" notepad.exe ".env"
