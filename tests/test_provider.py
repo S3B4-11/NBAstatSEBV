@@ -128,6 +128,7 @@ def test_explicit_season_restrictions_preserve_download_and_try_suggested_years(
 ):
     monkeypatch.setenv("NBA_HISTORY_SEASONS", "3")
     monkeypatch.setenv("NBA_BOX_GAMES_PER_SYNC", "0")
+    monkeypatch.setenv("NBA_PLAYER_GAMES_PER_SYNC", "0")
     calls = []
     today = pd.Timestamp.now(tz="America/New_York")
     current = today.year - (today.month < 7)
@@ -302,3 +303,54 @@ def test_cli_audit_prints_safe_diagnostic_even_when_check_fails(monkeypatch, tmp
         cli.main(["audit"])
     assert caught.value.code == 2
     assert "FILTER_REJECTED" in capsys.readouterr().out
+
+
+def test_legacy_players_are_requested_by_game_and_resume_without_season_only_filter(
+    account, monkeypatch
+):
+    monkeypatch.setenv("NBA_BOX_GAMES_PER_SYNC", "0")
+    monkeypatch.setenv("NBA_PLAYER_GAMES_PER_SYNC", "1")
+    player_requests = []
+
+    def handler(request):
+        path = request.url.path
+        if path == "/seasons":
+            data = [2024]
+        elif path == "/teams":
+            data = [{"id": i, "nbaFranchise": True} for i in [1, 2]]
+        elif path == "/games":
+            data = [game_response(2024)]
+        else:
+            assert path == "/players/statistics"
+            assert dict(request.url.params) == {"game": "2024"}
+            player_requests.append(1)
+            data = [
+                dict(
+                    player={"id": i, "firstname": "Prueba", "lastname": str(i)},
+                    game={"id": 2024},
+                    team={"id": 1 if i <= 5 else 2},
+                    min="48:00",
+                    points=10,
+                    totReb=5,
+                    assists=3,
+                    tpm=1,
+                    steals=1,
+                    blocks=0,
+                    turnovers=1,
+                    pFouls=2,
+                )
+                for i in range(1, 11)
+            ]
+        return httpx.Response(200, json={"errors": [], "response": data})
+
+    def factory(store):
+        return API(store, transport=httpx.MockTransport(handler), interval=0)
+
+    report = sync(account, api_factory=factory)
+    assert not report["errors"]
+    assert report["player_rows"] == 10
+    assert account.state("complete_player_games") == ["2024"]
+    report = sync(account, api_factory=factory)
+    assert report["player_rows"] == 0
+    assert len(account.frame("players")) == 10
+    assert len(player_requests) == 1

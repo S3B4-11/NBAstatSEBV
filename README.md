@@ -21,6 +21,10 @@ La descarga real de NBA.com fue comprobada en desarrollo para 2026–27 y las do
 
 ## Windows: instalar o actualizar sin Git
 
+**Si aparece el encabezado antiguo «Consulta API-NBA y consume cuota gratuita», estás ejecutando un BAT anterior.** En la versión 0.2.1 o posterior, el actualizador identifica versión, fuente y carpeta antes de descargar. `REVISAR_CLAVE.bat` también muestra la versión y `carpeta_codigo`, sin claves. Un entorno editable que apunte a otra carpeta detiene la actualización y pide volver a ejecutar el instalador.
+
+Si quedaron varias copias mezcladas, usa una instalación limpia: extrae el ZIP más reciente en una carpeta nueva como `NBAstatSEBV_actualizado`, copia **solo tu `.env` privado** desde la instalación anterior, y ejecuta allí `CONFIGURAR_WINDOWS.bat` para crear un entorno nuevo. No copies `.venv`. En ese `.env`, deja `NBA_SOURCE=nba_com` y `NBA_DB=data/nba_com.sqlite`. Conserva la carpeta anterior como respaldo. Todos los BAT deben abrirse desde esta carpeta nueva.
+
 1. Descarga **Code → Download ZIP** y extrae todo. Si actualizas, cierra la app y copia los archivos del ZIP sobre los de tu instalación actual; conserva `.env`, `.venv`, `data`, `artifacts` y `reports/local`. El ZIP no contiene tus claves ni esas carpetas privadas.
 2. En la carpeta que contiene `pyproject.toml` y `streamlit_app.py`, ejecuta **CONFIGURAR_WINDOWS.bat**. Instala también `nba_api` dentro de tu entorno existente. Se recomienda Python 3.12 (se admiten 3.11–3.13).
 3. Se abre tu archivo privado **`.env`**. Si ya existía, el instalador conserva sus claves y añade las nuevas opciones ausentes. La configuración principal es:
@@ -55,6 +59,8 @@ API_SPORTS_KEY="PEGA_AQUI_LA_CLAVE_DE_API_SPORTS"
 ```
 
 `COMPROBAR_API.bat` comprueba la fuente seleccionada. Los errores de API-SPORTS siguen distinguiendo credencial, cuota, filtros y restricción de temporada.
+
+En la alternativa API-SPORTS, los registros individuales se descargan por partido con `game=ID`, en lotes equilibrados por fechas (`NBA_PLAYER_GAMES_PER_SYNC=12` por defecto). Se eliminó la consulta rechazada que usaba solamente `season`. Esta descarga consume cuota y no habilita temporadas excluidas. Si quedan errores o menos de 17 objetivos de estadísticas, la terminal informa una actualización incompleta o un modelo parcial; guardar un modelo ya no implica anunciar una carga completa.
 
 ## Cómo evaluar una mejora real
 

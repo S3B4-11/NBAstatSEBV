@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 
 import pandas as pd
 
-from nba_stats import config
+from nba_stats import __version__, config
 from nba_stats.engine import load, update
 from nba_stats.predict import import_availability
 from nba_stats.provider import ProviderError, audit_access
@@ -24,11 +25,20 @@ def main(argv=None):
         "audit-nba-com",
         "audit-ninjas",
         "coverage",
+        "check-install",
     ]:
         sub.add_parser(name)
     imp = sub.add_parser("import-availability")
     imp.add_argument("file")
     args = p.parse_args(argv)
+    if args.command == "check-install":
+        if Path.cwd().resolve() != config.ROOT.resolve():
+            print(
+                "El entorno Python apunta a otra carpeta del proyecto. Ejecuta CONFIGURAR_WINDOWS.bat desde esta carpeta antes de actualizar."
+            )
+            raise SystemExit(2)
+        print(f"NBAstatSEBV {__version__} | Fuente: {config.source()} | Carpeta: {config.ROOT}")
+        return
     if args.command == "setup":
         config.setup()
         print(
@@ -46,14 +56,17 @@ def main(argv=None):
         print(
             json.dumps(
                 {
+                    "version": __version__,
                     **flags,
                     "NBA_SOURCE": config.source(),
                     "archivo_esperado": str(config.ROOT / ".env"),
+                    "carpeta_codigo": str(config.ROOT),
                 },
                 ensure_ascii=False,
             )
         )
         return
+    sync_report = None
     try:
         store = Store(config.db_path("nba_com" if args.command == "audit-nba-com" else None))
         if args.command == "coverage":
@@ -87,6 +100,7 @@ def main(argv=None):
             return
         if args.command == "sync":
             report = update(store, progress=print)
+            sync_report = report
             print(json.dumps(report, ensure_ascii=False, indent=2))
         print(
             "Preparando modelos y evaluación con el historial local. Puede tardar varios minutos; este paso no consulta APIs."
@@ -96,7 +110,19 @@ def main(argv=None):
             print("No se pudo entrenar. Se conserva la descarga; consulta el diagnóstico:")
             print(json.dumps(status, ensure_ascii=False, indent=2))
             raise SystemExit(2)
-        print("Modelo guardado. Abre ABRIR_APP.bat y revisa Evaluación.")
+        if sync_report and sync_report.get("errors"):
+            print(
+                "Modelo local guardado, pero la actualización quedó incompleta. Revisa los errores anteriores; se conservan los datos recibidos."
+            )
+            raise SystemExit(2)
+        if len(bundle.models) < 17:
+            print(
+                f"Modelo parcial guardado: {len(bundle.models)}/17 objetivos de estadísticas disponibles. Revisa cobertura en Evaluación; guardar un modelo no confirma proyecciones individuales completas."
+            )
+            raise SystemExit(2)
+        print(
+            "Modelo guardado con 17/17 objetivos de estadísticas. Abre ABRIR_APP.bat y revisa Evaluación."
+        )
     except ImportError:
         print(
             "Faltan dependencias. Ejecuta CONFIGURAR_WINDOWS.bat para instalar nba_api en el entorno del proyecto."

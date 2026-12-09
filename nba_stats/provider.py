@@ -277,21 +277,46 @@ def sync(store, *, audit=False, progress=None, api_factory=API):
                     f"Temporada {season}: la respuesta no contiene partidos NBA utilizables."
                 )
         known = {g["id"]: g for g in store.frame("games").to_dict("records")}
-        for season in report["seasons"]:
-            announce(f"Cargando registros de jugadores de {season}…")
-            try:
-                data = api.get("/players/statistics", {"season": season})
-                records = schema.players(data, known)
-                store.upsert("players", records)
-                report["player_rows"] += len(records)
-                if not records:
-                    report["errors"].append(
-                        "No se recibieron registros de jugadores para una temporada solicitada."
+        # El filtro season por sí solo fue rechazado en la cuenta real. Usar
+        # game, validado por audit, con backfill equilibrado y cuota acotada.
+        finished = store.frame("games")
+        player_complete = store.state("complete_player_games", [])
+        player_attempts = store.state("player_attempts", {})
+        if not finished.empty:
+            for game in box_queue(
+                finished,
+                player_complete,
+                player_attempts,
+                integer("NBA_PLAYER_GAMES_PER_SYNC", 12, 0, 50),
+            ):
+                announce("Ampliando el historial de jugadores por partido…")
+                try:
+                    data = api.get("/players/statistics", {"game": game["id"]})
+                    records = schema.players(data, known)
+                    store.upsert("players", records)
+                    report["player_rows"] += len(records)
+                    player_attempts[game["id"]] = time.time()
+                    store.set_state("player_attempts", player_attempts)
+                    played = [r for r in records if r["played"]]
+                    complete = bool(played) and all(
+                        all(r[t] is not None for t in schema.STATS) for r in played
                     )
-            except QuotaError:
-                raise
-            except ProviderError as e:
-                report["errors"].append(str(e))
+                    for tid in [game["home"], game["away"]]:
+                        team = [r for r in played if r["team_id"] == tid]
+                        complete = (
+                            complete and len(team) >= 5 and sum(r["minutes"] for r in team) >= 200
+                        )
+                    if complete:
+                        player_complete.append(game["id"])
+                        store.set_state("complete_player_games", player_complete)
+                    if not records:
+                        report["warnings"].append(
+                            "Un partido no devolvió registros de jugadores; no se rellenan con cero."
+                        )
+                except QuotaError:
+                    raise
+                except ProviderError as error:
+                    report["errors"].append(str(error))
         # Las estadísticas oficiales por equipo requieren una consulta por partido.
         # Se reanuda entre ejecuciones. No fabricar totales sumando jugadores incompletos.
         complete = store.state("complete_box_games", [])
